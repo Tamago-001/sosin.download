@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>画面ミラー</title>
+<style>
+html,body{margin:0;height:100%;background:#111;color:#eee;font-family:system-ui,sans-serif;overflow:hidden}
+video{width:100%;height:100%;object-fit:contain}
+#status{position:fixed;top:12px;left:12px;padding:6px 12px;background:#000a;border-radius:6px}
+#full{position:fixed;right:12px;bottom:12px;padding:10px 16px;border:0;border-radius:6px;background:#fff;color:#111;cursor:pointer}
+</style>
+</head>
+<body>
+<video id="video" autoplay muted playsinline></video>
+<div id="status">接続中…</div>
+<button id="full">全画面</button>
+<script>
+const video = document.getElementById("video");
+const status = document.getElementById("status");
+let pc = null;
+let timer = null;
+
+function retry(message) {
+  status.hidden = false;
+  status.textContent = message;
+  clearTimeout(timer);
+  timer = setTimeout(connect, 2000);
+}
+
+async function connect() {
+  clearTimeout(timer);
+  if (pc) pc.close();
+  const current = new RTCPeerConnection();
+  pc = current;
+  const transceiver = current.addTransceiver("video", { direction: "recvonly" });
+  current.ontrack = (event) => {
+    video.srcObject = new MediaStream([event.track]);
+    if ("jitterBufferTarget" in transceiver.receiver) transceiver.receiver.jitterBufferTarget = 0;
+    if ("playoutDelayHint" in transceiver.receiver) transceiver.receiver.playoutDelayHint = 0;
+  };
+  current.onconnectionstatechange = () => {
+    if (current !== pc) return;
+    if (current.connectionState === "failed" || current.connectionState === "disconnected") {
+      retry("再接続中…");
+    }
+  };
+  try {
+    await current.setLocalDescription(await current.createOffer());
+    await new Promise((resolve) => {
+      if (current.iceGatheringState === "complete") return resolve();
+      current.addEventListener("icegatheringstatechange", () => {
+        if (current.iceGatheringState === "complete") resolve();
+      });
+      setTimeout(resolve, 2000);
+    });
+    const response = await fetch("/offer" + location.search, { method: "POST", body: current.localDescription.sdp });
+    if (!response.ok) throw new Error(await response.text());
+    await current.setRemoteDescription({ type: "answer", sdp: await response.text() });
+  } catch (error) {
+    if (current === pc) retry("スマホに接続できません。再試行中…");
+  }
+}
+
+video.onplaying = () => { status.hidden = true; };
+document.getElementById("full").onclick = () => document.documentElement.requestFullscreen();
+connect();
+</script>
+</body>
+</html>
